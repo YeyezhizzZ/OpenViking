@@ -126,6 +126,75 @@ class TestGitAccessor:
     @pytest.mark.parametrize(
         "source",
         [
+            "https://gitlab.com/org/subgroup/repo.git",
+            "https://gitlab.com/org/subgroup/repo/-/tree/main",
+        ],
+    )
+    def test_can_handle_gitlab_nested_urls(self, accessor: GitAccessor, source: str) -> None:
+        """GitAccessor should handle GitLab subgroup clone URLs and /-/ tree URLs."""
+        assert accessor.can_handle(source) is True
+
+    def test_normalize_repo_url_gitlab_dash_tree(self, accessor: GitAccessor) -> None:
+        """Normalization must cut at the GitLab /-/ separator, keeping the nested path."""
+        assert (
+            accessor._normalize_repo_url("https://gitlab.com/org/subgroup/repo/-/tree/main")
+            == "https://gitlab.com/org/subgroup/repo"
+        )
+
+    def test_normalize_repo_url_gitlab_subgroup_dotgit(self, accessor: GitAccessor) -> None:
+        """Nested .git clone URLs must not be truncated to the first two segments."""
+        assert (
+            accessor._normalize_repo_url("https://gitlab.com/org/subgroup/repo.git")
+            == "https://gitlab.com/org/subgroup/repo.git"
+        )
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            ("https://gitlab.com/org/repo.git", True),
+            ("https://gitlab.com/org/subgroup/repo.git", False),
+        ],
+    )
+    def test_can_use_gitlab_zip(self, accessor: GitAccessor, source: str, expected: bool) -> None:
+        assert accessor._can_use_gitlab_zip(source) is expected
+
+    async def test_nested_gitlab_url_skips_zip_fast_path(
+        self, accessor: GitAccessor, tmp_path: Path
+    ) -> None:
+        source = "https://gitlab.com/org/subgroup/repo.git"
+        with (
+            patch(
+                "openviking.parse.accessors.git_accessor.tempfile.mkdtemp",
+                return_value=str(tmp_path),
+            ),
+            patch.object(
+                accessor,
+                "_gitlab_zip_download",
+                new_callable=AsyncMock,
+            ) as zip_download,
+            patch.object(
+                accessor,
+                "_git_clone",
+                new_callable=AsyncMock,
+                return_value="org/subgroup/repo",
+            ) as git_clone,
+        ):
+            await accessor.access(source)
+
+        zip_download.assert_not_awaited()
+        git_clone.assert_awaited_once()
+        assert git_clone.await_args.args[0] == source
+
+    def test_normalize_repo_url_github_commit_page(self, accessor: GitAccessor) -> None:
+        """Commit-pin URLs normalize to the bare repo; the ref is extracted separately."""
+        assert (
+            accessor._normalize_repo_url("https://github.com/org/repo/commit/abc1234")
+            == "https://github.com/org/repo"
+        )
+
+    @pytest.mark.parametrize(
+        "source",
+        [
             "/path/to/repo.git",
         ],
     )
